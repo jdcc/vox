@@ -75,6 +75,15 @@ class HotkeyListener:
         except Exception as e:
             logger.error(f"Error in hotkey release handler: {e}")
 
+    @property
+    def is_connected(self) -> bool:
+        """Whether the D-Bus connection to the session bus is still alive.
+
+        The session bus can be replaced underneath us (e.g. on re-login), which
+        leaves this listener subscribed to a dead bus and silently deaf to hotkeys.
+        """
+        return self._bus is not None and self._bus.connected
+
     async def stop(self) -> None:
         """Stop listening for hotkey signals."""
         self._running = False

@@ -175,3 +175,18 @@ def test_check_input_permissions_not_in_group(monkeypatch) -> None:
     monkeypatch.setattr("os.getgroups", lambda: [200, 300])
 
     assert check_input_permissions() is False
+
+
+def test_hotkey_is_connected() -> None:
+    listener = HotkeyListener(
+        hotkey="ctrl+space",
+        on_press=lambda: None,
+        on_release=lambda: None,
+    )
+    assert listener.is_connected is False
+
+    listener._bus = MagicMock(connected=True)
+    assert listener.is_connected is True
+
+    listener._bus.connected = False
+    assert listener.is_connected is False

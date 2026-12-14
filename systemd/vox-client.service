@@ -2,6 +2,7 @@
 Description=Vox Speech-to-Text Client
 After=graphical-session.target vox-server.service
 Requires=vox-server.service
+PartOf=graphical-session.target
 
 [Service]
 Type=simple

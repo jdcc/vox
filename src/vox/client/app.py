@@ -220,6 +220,9 @@ class Client:
 
         while self._running:
             await asyncio.sleep(1)
+            if self._running and not self.hotkey.is_connected:
+                # Exit non-zero so systemd (Restart=on-failure) restarts us on the new bus
+                raise RuntimeError("Lost D-Bus connection to GNOME extension; exiting")
 
     async def stop(self) -> None:
         """Stop the client."""

@@ -295,18 +295,45 @@ async def test_start_success(monkeypatch) -> None:
     client.overlay.start = AsyncMock()
     client.connection.start = AsyncMock()
 
-    hotkey = MagicMock()
+    hotkey = MagicMock(is_connected=True)
     hotkey.start = AsyncMock()
     monkeypatch.setattr("vox.client.app.HotkeyListener", lambda **_kwargs: hotkey)
 
+    ticks = {"n": 0}
+
     async def sleep_stub(_delay):
-        client._running = False
+        ticks["n"] += 1
+        if ticks["n"] >= 2:
+            client._running = False
 
     monkeypatch.setattr(asyncio, "sleep", sleep_stub)
 
     await client.start()
 
     client.connection.start.assert_awaited_once()
+    assert ticks["n"] == 2
+
+
+@pytest.mark.asyncio
+async def test_start_exits_when_dbus_connection_lost(monkeypatch) -> None:
+    client = Client()
+
+    monkeypatch.setattr("vox.client.app.check_extension_available", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        "vox.client.app.check_wayland_tools",
+        lambda: {"wl-copy": True, "wl-paste": True},
+    )
+    client.output.start = AsyncMock()
+    client.overlay.start = AsyncMock()
+    client.connection.start = AsyncMock()
+
+    hotkey = MagicMock(is_connected=False)
+    hotkey.start = AsyncMock()
+    monkeypatch.setattr("vox.client.app.HotkeyListener", lambda **_kwargs: hotkey)
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+
+    with pytest.raises(RuntimeError, match="Lost D-Bus connection"):
+        await client.start()
 
 
 @pytest.mark.asyncio
