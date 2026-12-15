@@ -1,4 +1,4 @@
-"""Faster-whisper transcription wrapper."""
+"""Speech-to-text wrapper over faster-whisper and onnx-asr (e.g. NVIDIA Parakeet) backends."""
 
 import logging
 from dataclasses import dataclass
@@ -6,9 +6,10 @@ from pathlib import Path
 from typing import Literal
 
 import numpy as np
+import onnx_asr
 from faster_whisper import WhisperModel
 
-from vox.config import Config
+from vox.config import Config, ModelInfo
 from vox.server.model_manager import ModelManager
 
 logger = logging.getLogger(__name__)
@@ -24,7 +25,7 @@ class TranscriptionResult:
 
 
 class Transcriber:
-    """Wrapper for faster-whisper transcription."""
+    """Transcribes audio with whichever backend the selected model uses."""
 
     def __init__(
         self,
@@ -41,6 +42,7 @@ class Transcriber:
         """
         self.model_manager = ModelManager()
         self.model: WhisperModel | None = None
+        self.onnx_model: onnx_asr.adapters.TextResultsAsrAdapter | None = None
         self.current_model_id: str | None = None
         self.device = device
         self.compute_type = compute_type
@@ -64,17 +66,54 @@ class Transcriber:
         return "cpu"
 
     def load_model(self, model_id: str) -> None:
-        """Load a whisper model.
+        """Load a speech-to-text model.
 
         Args:
             model_id: The model ID to load
         """
-        if self.current_model_id == model_id and self.model is not None:
+        if self.current_model_id == model_id and self.is_loaded:
             logger.info(f"Model {model_id} already loaded")
             return
 
         logger.info(f"Loading model {model_id}...")
 
+        model_info = self.model_manager.models_db.get_model(model_id)
+        if model_info is not None and model_info.backend == "onnx-asr":
+            self._load_onnx_model(model_info)
+        else:
+            self._load_whisper_model(model_id)
+
+        self.current_model_id = model_id
+        logger.info(f"Model {model_id} loaded successfully")
+
+    @property
+    def is_loaded(self) -> bool:
+        """Whether a model is loaded on either backend."""
+        return self.model is not None or self.onnx_model is not None
+
+    def _load_onnx_model(self, model_info: ModelInfo) -> None:
+        """Load a model through onnx-asr, downloading only the needed variant.
+
+        Args:
+            model_info: Registry entry for the model
+        """
+        quantization = "int8" if self.compute_type == "int8" else None
+        logger.info(f"Using onnx-asr on cpu, quantization: {quantization or 'default'}")
+
+        self.onnx_model = onnx_asr.load_model(
+            model_info.model_type,
+            model_info.get_path(),
+            repo_id=model_info.repo,
+            quantization=quantization,
+        )
+        self.model = None
+
+    def _load_whisper_model(self, model_id: str) -> None:
+        """Load a faster-whisper model.
+
+        Args:
+            model_id: The model ID to load
+        """
         model_path = self.model_manager.ensure_model(model_id)
         device = self._resolve_device()
 
@@ -85,9 +124,7 @@ class Transcriber:
             device=device,
             compute_type=self.compute_type,
         )
-        self.current_model_id = model_id
-
-        logger.info(f"Model {model_id} loaded successfully")
+        self.onnx_model = None
 
     def transcribe(
         self,
@@ -106,8 +143,11 @@ class Transcriber:
         Raises:
             RuntimeError: If no model is loaded
         """
-        if self.model is None:
+        if not self.is_loaded:
             raise RuntimeError("No model loaded. Call load_model() first.")
+
+        if self.onnx_model is not None:
+            return self._transcribe_onnx(audio, language)
 
         if isinstance(audio, (Path, str)):
             audio_input = str(audio)
@@ -132,6 +172,29 @@ class Transcriber:
             language=info.language,
             duration=info.duration,
         )
+
+    def _transcribe_onnx(
+        self,
+        audio: np.ndarray | Path | str,
+        language: str,
+    ) -> TranscriptionResult:
+        """Transcribe with the onnx-asr backend.
+
+        Args:
+            audio: Audio data as numpy array (float32, mono, 16kHz) or path to a WAV file
+            language: Language code to report (Parakeet detects language itself)
+
+        Returns:
+            TranscriptionResult with transcribed text
+        """
+        if isinstance(audio, (Path, str)):
+            text = self.onnx_model.recognize(str(audio))
+            duration = 0.0
+        else:
+            text = self.onnx_model.recognize(audio, sample_rate=16000)
+            duration = len(audio) / 16000
+
+        return TranscriptionResult(text=text.strip(), language=language, duration=duration)
 
     def transcribe_bytes(
         self,

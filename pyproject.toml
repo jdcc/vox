@@ -16,6 +16,7 @@ dependencies = [
     "huggingface-hub>=0.20.0",
     "numpy>=1.24.0",
     "click>=8.1.0",
+    "onnx-asr[cpu]>=0.13.0",
 ]
 
 [project.optional-dependencies]

@@ -10,12 +10,14 @@ from vox.config.schema import get_cache_dir
 
 @dataclass
 class ModelInfo:
-    """Information about a whisper model."""
+    """Information about a speech-to-text model."""
 
     id: str
     name: str
     size: str
     repo: str
+    backend: str = "faster-whisper"
+    model_type: str | None = None
 
     def is_downloaded(self) -> bool:
         """Check if model is downloaded."""
@@ -51,6 +53,8 @@ class ModelsDB:
                     name=model_data["name"],
                     size=model_data["size"],
                     repo=model_data["repo"],
+                    backend=model_data.get("backend", "faster-whisper"),
+                    model_type=model_data.get("model_type"),
                 )
                 self.models[model.id] = model
 

@@ -162,3 +162,18 @@ class TestModelsDBLoading:
 
         db = ModelsDB()
         assert db.models == {}
+
+
+class TestModelBackends:
+    """Tests for per-model backend fields."""
+
+    def test_whisper_models_default_backend(self):
+        model = ModelsDB().get_model("small.en")
+        assert model.backend == "faster-whisper"
+        assert model.model_type is None
+
+    def test_parakeet_uses_onnx_asr(self):
+        model = ModelsDB().get_model("parakeet-tdt-0.6b-v3")
+        assert model.backend == "onnx-asr"
+        assert model.model_type == "nemo-conformer-tdt"
+        assert model.repo == "istupakov/parakeet-tdt-0.6b-v3-onnx"

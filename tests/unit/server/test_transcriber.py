@@ -263,3 +263,100 @@ class TestTranscriber:
 
             assert result.text == ""
             assert result.duration == 0.0
+
+
+@pytest.fixture
+def onnx_setup():
+    """Patch ModelManager with an onnx-asr registry entry and mock onnx_asr.load_model."""
+    from vox.config import ModelInfo
+
+    info = ModelInfo(
+        id="parakeet-tdt-0.6b-v3",
+        name="Parakeet",
+        size="670MB",
+        repo="istupakov/parakeet-tdt-0.6b-v3-onnx",
+        backend="onnx-asr",
+        model_type="nemo-conformer-tdt",
+    )
+    with (
+        patch("vox.server.transcriber.ModelManager") as mock_manager_class,
+        patch("vox.server.transcriber.onnx_asr.load_model") as mock_load,
+    ):
+        mock_manager = MagicMock()
+        mock_manager.models_db.get_model.return_value = info
+        mock_manager.ensure_model.return_value = Path("/tmp/model")
+        mock_manager_class.return_value = mock_manager
+
+        adapter = MagicMock()
+        adapter.recognize.return_value = " Hello from Parakeet. "
+        mock_load.return_value = adapter
+
+        yield {"info": info, "load": mock_load, "adapter": adapter, "manager": mock_manager}
+
+
+class TestOnnxBackend:
+    """Tests for the onnx-asr (Parakeet) backend."""
+
+    def test_load_int8(self, onnx_setup):
+        transcriber = Transcriber(model_id="parakeet-tdt-0.6b-v3", compute_type="int8")
+
+        onnx_setup["load"].assert_called_once_with(
+            "nemo-conformer-tdt",
+            onnx_setup["info"].get_path(),
+            repo_id="istupakov/parakeet-tdt-0.6b-v3-onnx",
+            quantization="int8",
+        )
+        assert transcriber.onnx_model is onnx_setup["adapter"]
+        assert transcriber.model is None
+        assert transcriber.is_loaded
+        onnx_setup["manager"].ensure_model.assert_not_called()
+
+    def test_load_default_quantization(self, onnx_setup):
+        Transcriber(model_id="parakeet-tdt-0.6b-v3", compute_type="float32")
+
+        assert onnx_setup["load"].call_args.kwargs["quantization"] is None
+
+    def test_load_already_loaded(self, onnx_setup):
+        transcriber = Transcriber(model_id="parakeet-tdt-0.6b-v3")
+        transcriber.load_model("parakeet-tdt-0.6b-v3")
+
+        assert onnx_setup["load"].call_count == 1
+
+    def test_transcribe_numpy(self, onnx_setup):
+        transcriber = Transcriber(model_id="parakeet-tdt-0.6b-v3")
+        audio = np.zeros(32000, dtype=np.float32)
+
+        result = transcriber.transcribe(audio)
+
+        onnx_setup["adapter"].recognize.assert_called_once_with(audio, sample_rate=16000)
+        assert result.text == "Hello from Parakeet."
+        assert result.duration == 2.0
+        assert result.language == "en"
+
+    def test_transcribe_path(self, onnx_setup):
+        transcriber = Transcriber(model_id="parakeet-tdt-0.6b-v3")
+
+        result = transcriber.transcribe(Path("/tmp/audio.wav"))
+
+        onnx_setup["adapter"].recognize.assert_called_once_with("/tmp/audio.wav")
+        assert result.text == "Hello from Parakeet."
+        assert result.duration == 0.0
+
+    def test_transcribe_bytes(self, onnx_setup):
+        transcriber = Transcriber(model_id="parakeet-tdt-0.6b-v3")
+        audio_bytes = np.zeros(16000, dtype=np.int16).tobytes()
+
+        result = transcriber.transcribe_bytes(audio_bytes)
+
+        assert result.text == "Hello from Parakeet."
+        assert result.duration == 1.0
+
+    def test_switch_from_onnx_to_whisper(self, onnx_setup, mock_whisper_model):
+        transcriber = Transcriber(model_id="parakeet-tdt-0.6b-v3")
+        onnx_setup["manager"].models_db.get_model.return_value = None
+
+        transcriber.load_model("small.en")
+
+        assert transcriber.onnx_model is None
+        assert transcriber.model is mock_whisper_model
+        assert transcriber.transcribe(np.zeros(1600, dtype=np.float32)).text == "Hello, world!"
