@@ -87,6 +87,11 @@ class VoxIndicator {
 
         Main.layoutManager.addChrome(this._widget, chromeParams);
 
+        // Drag-and-drop picks the topmost visible actor even if it isn't
+        // reactive, so without this the idle, transparent widget blocks drops
+        // onto the overview's workspace thumbnails.
+        Shell.util_set_hidden_from_pick(this._widget, true);
+
         // Update position when monitors change
         this._monitorsChangedId = Main.layoutManager.connect(
             'monitors-changed',
